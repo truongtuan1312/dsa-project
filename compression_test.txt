@@ -1,0 +1,96 @@
+================================================================
+        COMPRESSION ALGORITHM TEST FILE
+================================================================
+
+----------------------------------------------------------------
+SECTION 1: RLE (Run-Length Encoding) — Best on this section
+Lots of repeated characters in long runs.
+----------------------------------------------------------------
+
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
+CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
+DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+                                                                
+                                                                
+00000000000000000000000000000000000000000000000000000000000000000
+11111111111111111111111111111111111111111111111111111111111111111
+00000000000000000000000000000000000000000000000000000000000000000
+11111111111111111111111111111111111111111111111111111111111111111
+
+----------------------------------------------------------------
+SECTION 2: Huffman Coding — Best on this section
+Non-uniform character frequencies (e and t appear far more often).
+----------------------------------------------------------------
+
+the the the the the the the the the the the the the the the the
+the the the the the the the the the the the the the the the the
+every element enters the event eventually every evening etcetera
+etcetera etcetera every street tree betweenteenthteenth tenth
+a bee tree between three elements seemedteenth even teen teeth
+zxqjkvw zxqjkvw zxqjkvw zxqjkvw zxqjkvw zxqjkvw zxqjkvw zxqjkv
+the the the the the the the the the the the the the the the the
+
+----------------------------------------------------------------
+SECTION 3: LZ77 — Best on this section
+Repeated phrases and patterns that LZ77 back-references love.
+----------------------------------------------------------------
+
+The quick brown fox jumps over the lazy dog.
+The quick brown fox jumps over the lazy dog.
+The quick brown fox jumps over the lazy dog.
+The quick brown fox jumps over the lazy dog.
+The quick brown fox jumps over the lazy dog.
+
+To be or not to be, that is the question.
+To be or not to be, that is the question.
+To be or not to be, that is the question.
+
+roses are red, violets are blue, compression is great, and so are you.
+roses are red, violets are blue, compression is great, and so are you.
+roses are red, violets are blue, compression is great, and so are you.
+
+abcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabcabc
+xyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyzxyz
+123456789012345678901234567890123456789012345678901234567890123456789
+
+----------------------------------------------------------------
+SECTION 4: Random / Hard to Compress — All algorithms struggle here
+High entropy data that resists compression.
+----------------------------------------------------------------
+
+j4!Kz9#mW2@qL8^nR5&vT1*pY7$sX3%uN6(oB0)eF4!Kz9#mW2@qL8^nR5&vT1*
+Qr7!mZ3@kP9#wS5^aE2&hU8*lG4$cI6%nO0(bD1)fJ7!mZ3@kP9#wS5^aE2&hU8*
+9f2!Lx5#tA8@rM4^oK1&wB7*cH3$vN6%uG0(eP2)iS9!Lx5#tA8@rM4^oK1&wB7*
+Tp4@qR8!mW2#kZ6^nS9&vY3*uL1$oJ5%cX7(eB0)fK4@qR8!mW2#kZ6^nS9&vY3*
+8n1#jE4@wG7!rN2^tM5&pA9*cQ3$lU6%bI0(sH8)vF1#jE4@wG7!rN2^tM5&pA9*
+
+----------------------------------------------------------------
+SECTION 5: Mixed Real-World Text — Tests general compression
+Typical prose; moderate compression expected from all algorithms.
+----------------------------------------------------------------
+
+Compression algorithms are fundamental tools in computer science and
+data storage. They work by identifying and eliminating redundancy in
+data, allowing files to be stored and transmitted more efficiently.
+
+Lossless compression preserves every bit of the original data, making
+it ideal for text, software, and other formats where exactness matters.
+Lossy compression, used for images and audio, discards some data that
+humans are unlikely to notice, achieving much higher compression ratios.
+
+The effectiveness of any compression algorithm depends heavily on the
+nature of the input data. Highly repetitive data compresses extremely
+well, while already-compressed or encrypted data offers little room
+for further reduction.
+
+Modern formats like ZIP and GZIP combine LZ77 and Huffman coding into
+the DEFLATE algorithm, getting the best of both approaches in practice.
+
+================================================================
+END OF COMPRESSION TEST FILE
+Total sections: 5 | Designed to test: RLE, Huffman, LZ77, Random, Mixed
+================================================================
