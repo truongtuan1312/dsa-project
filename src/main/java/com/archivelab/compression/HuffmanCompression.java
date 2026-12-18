@@ -18,6 +18,7 @@ import java.util.*;
  *   - Building frequency table:  O(n)         where n = input bytes
  *   - Building Huffman tree:     O(k log k)   where k = unique symbols (<=256)
  *   - Encoding all bytes:        O(n)         one table lookup per byte
+ *   - Decoding:                  O(B)         B = encoded bits, one trie step per bit
  *   - Overall:                   O(n + k log k) ≈ O(n) since k <= 256
  *
  * Space complexity: O(n) for the encoded output + O(k) for the tree and code table
@@ -137,35 +138,44 @@ public class HuffmanCompression implements CompressionAlgorithm {
                 String code = entry.getValue();
                 dos.writeByte(code.length());
                 // Store the code bits as an integer for compact representation
-                int codeInt = Integer.parseInt(code, 2);
+                int codeInt = Integer.parseUnsignedInt(code, 2);
                 dos.writeInt(codeInt);
             }
 
             // --- STEP 5: Encode the input data ---
             // Replace each byte with its variable-length Huffman code.
-            // Frequent bytes get short codes, rare bytes get long codes.
-            StringBuilder bitString = new StringBuilder();
-            for (byte b : data) {
-                bitString.append(codeTable.get(b));
+            // Codes are kept as (bits, length) integers in 256-slot arrays and
+            // packed into a 64-bit accumulator, so no temporary bit string is built.
+            int[] codeBits = new int[256];
+            int[] codeLen = new int[256];
+            for (Map.Entry<Byte, String> entry : codeTable.entrySet()) {
+                int s = Byte.toUnsignedInt(entry.getKey());
+                codeBits[s] = Integer.parseUnsignedInt(entry.getValue(), 2);
+                codeLen[s] = entry.getValue().length();
             }
 
-            // Pad to a full byte boundary — bits must be byte-aligned for storage.
-            // We record how many padding bits were added so decompressor can ignore them.
-            int totalBits = bitString.length();
-            int paddingBits = (8 - (totalBits % 8)) % 8;
+            long totalBits = 0;
+            for (byte b : data) {
+                totalBits += codeLen[Byte.toUnsignedInt(b)];
+            }
+            // Pad to a full byte boundary and record how many bits are padding.
+            int paddingBits = (int) ((8 - (totalBits % 8)) % 8);
             dos.writeByte(paddingBits);
 
-            for (int i = 0; i < paddingBits; i++) {
-                bitString.append('0');
+            long accumulator = 0;
+            int pending = 0;
+            for (byte b : data) {
+                int s = Byte.toUnsignedInt(b);
+                accumulator = (accumulator << codeLen[s]) | Integer.toUnsignedLong(codeBits[s]);
+                pending += codeLen[s];
+                while (pending >= 8) {
+                    pending -= 8;
+                    dos.writeByte((int) (accumulator >>> pending));
+                }
             }
-
-            // Convert the bit string to actual bytes and write to output
-            byte[] encodedBytes = new byte[bitString.length() / 8];
-            for (int i = 0; i < encodedBytes.length; i++) {
-                String byteStr = bitString.substring(i * 8, i * 8 + 8);
-                encodedBytes[i] = (byte) Integer.parseInt(byteStr, 2);
+            if (pending > 0) {
+                dos.writeByte((int) (accumulator << (8 - pending)));
             }
-            dos.write(encodedBytes);
 
             dos.flush();
             return baos.toByteArray();
@@ -193,11 +203,10 @@ public class HuffmanCompression implements CompressionAlgorithm {
     }
 
     /**
-     * Decompression: reads the code table from the header, then decodes the
-     * bit stream by matching accumulated bits against known codes.
+     * Decompression: rebuild the code tree (a binary trie) from the header, then
+     * walk it one bit at a time: 0 goes left, 1 goes right, a leaf emits a symbol.
      *
-     * Time complexity: O(n * maxCodeLength) in the worst case, but typically
-     * close to O(n) because frequent symbols have short codes.
+     * Time complexity: O(total encoded bits).
      */
     @Override
     public byte[] decompress(byte[] compressedData) {
@@ -207,59 +216,54 @@ public class HuffmanCompression implements CompressionAlgorithm {
 
         try (DataInputStream dis = new DataInputStream(new ByteArrayInputStream(compressedData))) {
 
-            // Read original length to know how many bytes to reconstruct
             int originalLength = dis.readInt();
             if (originalLength == 0) {
                 return new byte[0];
             }
 
-            // Rebuild the decode table: maps bit-string -> original byte
-            // This is the reverse of the code table used during compression
+            // Rebuild the trie: insert every (code, symbol) pair from the header
+            Node root = new Node((byte) 0, 0);
             int uniqueSymbols = dis.readUnsignedShort();
-            Map<String, Byte> decodeTable = new HashMap<>();
             for (int i = 0; i < uniqueSymbols; i++) {
                 byte symbol = dis.readByte();
                 int codeLength = dis.readUnsignedByte();
                 int codeInt = dis.readInt();
-                // Convert integer back to a binary string with leading zeros preserved
-                String code = Integer.toBinaryString(codeInt);
-                while (code.length() < codeLength) {
-                    code = "0" + code;
+                if (codeLength < 1 || codeLength > 32) {
+                    throw new IOException("Invalid code length " + codeLength);
                 }
-                decodeTable.put(code, symbol);
+                Node node = root;
+                for (int bit = codeLength - 1; bit >= 0; bit--) {
+                    if (((codeInt >>> bit) & 1) == 0) {
+                        if (node.left == null) node.left = new Node((byte) 0, 0);
+                        node = node.left;
+                    } else {
+                        if (node.right == null) node.right = new Node((byte) 0, 0);
+                        node = node.right;
+                    }
+                }
+                node.value = symbol;
             }
 
             int paddingBits = dis.readUnsignedByte();
-
-            // Read all remaining bytes as the encoded payload
             byte[] encodedBytes = dis.readAllBytes();
+            long usefulBits = encodedBytes.length * 8L - paddingBits;
 
-            // Convert bytes back to a bit string for decoding
-            StringBuilder bitString = new StringBuilder();
-            for (byte b : encodedBytes) {
-                String bits = Integer.toBinaryString(Byte.toUnsignedInt(b));
-                while (bits.length() < 8) {
-                    bits = "0" + bits;
-                }
-                bitString.append(bits);
-            }
-
-            // Exclude the padding bits that were added during compression
-            int usefulBits = bitString.length() - paddingBits;
-
-            // Decode: read bits one-by-one, accumulate into a code, and when
-            // the accumulated bits match a code in the table, emit that symbol.
-            // The prefix-free property guarantees exactly one match at each point.
             byte[] result = new byte[originalLength];
             int resultIndex = 0;
-            StringBuilder currentCode = new StringBuilder();
-            for (int i = 0; i < usefulBits && resultIndex < originalLength; i++) {
-                currentCode.append(bitString.charAt(i));
-                Byte symbol = decodeTable.get(currentCode.toString());
-                if (symbol != null) {
-                    result[resultIndex++] = symbol;
-                    currentCode.setLength(0); // reset for next symbol
+            Node node = root;
+            for (long i = 0; i < usefulBits && resultIndex < originalLength; i++) {
+                int bit = (encodedBytes[(int) (i >>> 3)] >>> (7 - (int) (i & 7))) & 1;
+                node = bit == 0 ? node.left : node.right;
+                if (node == null) {
+                    throw new IOException("Bit sequence matches no code");
                 }
+                if (node.isLeaf()) {
+                    result[resultIndex++] = node.value;
+                    node = root;
+                }
+            }
+            if (resultIndex != originalLength) {
+                throw new IOException("Encoded data ends too early");
             }
 
             return result;

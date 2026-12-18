@@ -12,9 +12,11 @@ import java.util.*;
  * raw bytes. This exploits repeated patterns in the data.
  *
  * Data structures used:
- *   - Sliding window (implicit array region): the last WINDOW_SIZE bytes serve
- *     as a dictionary of previously seen content.
- *   - ArrayList of tokens: collects all literal/match tokens before bit-packing.
+ *   - Sliding window: the last MAX_OFFSET bytes of the input act as the dictionary.
+ *   - Hash chains (hash table + circular linked lists stored in int arrays):
+ *     head[h] is the most recent position whose next 3 bytes hash to h, and
+ *     prev[p % WINDOW_SIZE] is the previous position with the same hash.
+ *     Only positions that can possibly match are inspected.
  *   - BitOutputStream/BitInputStream: custom bit-level I/O for compact encoding.
  *
  * Token encoding (bit-level):
@@ -22,12 +24,12 @@ import java.util.*;
  *   - Match:    flag=1 (1 bit) + offset (12 bits) + length-3 (4 bits) = 17 bits
  *   A match uses 17 bits for 3-18 bytes, so matches >= 3 bytes always save space.
  *
- * Time complexity:
- *   - Compression:   O(n * w)    where n = input size, w = WINDOW_SIZE
- *     For each position, we scan up to w bytes backwards looking for the longest match.
- *   - Decompression:  O(n)       single pass, each token is processed in O(1) or O(length)
+ * Time complexity (n = input size, w = window size, L = max match length):
+ *   - Compression:   O(n * w * L) worst case (every position shares one hash),
+ *     close to O(n) on typical data because the chains are short.
+ *   - Decompression: O(n), each output byte is produced exactly once.
  *
- * Space complexity:  O(n) for the token list and output buffer
+ * Space complexity:  O(w) working memory for the hash chains, plus O(n) output
  *
  * Best for: data with repeated patterns (text, logs, source code).
  * Worst case: random/incompressible data — every byte becomes a 9-bit literal
@@ -35,10 +37,15 @@ import java.util.*;
  */
 public class LZ77Compression implements CompressionAlgorithm {
 
-    // WINDOW_SIZE: how far back we search for matches (4096 bytes = 12 bits to encode offset)
+    // WINDOW_SIZE: size of the circular chain table (a power of two).
     private static final int WINDOW_SIZE = 4096;
-    // LOOKAHEAD_SIZE: max match length (18 bytes; stored as length-3 in 4 bits: 0-15 → 3-18)
-    private static final int LOOKAHEAD_SIZE = 18;
+    // MAX_OFFSET: farthest back-reference. The offset field is 12 bits wide, so the
+    // largest value it can hold is 4095 (4096 would be written as 0).
+    private static final int MAX_OFFSET = WINDOW_SIZE - 1;
+    private static final int MIN_MATCH = 3;
+    // MAX_MATCH: 18 bytes, stored as length-3 in 4 bits (0-15 -> 3-18)
+    private static final int MAX_MATCH = 18;
+    private static final int HASH_BITS = 13;
 
     @Override
     public String getName() {
@@ -57,63 +64,60 @@ public class LZ77Compression implements CompressionAlgorithm {
             // Store original length so decompressor knows the expected output size
             dos.writeInt(data.length);
 
+            // head[h]  = latest position with hash h (-1 = none)
+            // prev[i]  = position before (i) that had the same hash, stored circularly
+            int[] head = new int[1 << HASH_BITS];
+            int[] prev = new int[WINDOW_SIZE];
+            Arrays.fill(head, -1);
+
+            BitOutputStream bitOut = new BitOutputStream(dos);
             int pos = 0;
-            List<int[]> tokens = new ArrayList<>();
 
             // --- MAIN COMPRESSION LOOP ---
-            // For each position in the input, search the sliding window for the
-            // longest match. If we find a match >= 3 bytes, emit a back-reference;
-            // otherwise emit the byte as a literal.
+            // For each position, walk the chain of earlier positions that start with
+            // the same hash, newest first, and keep the longest match.
             while (pos < data.length) {
                 int bestOffset = 0;
                 int bestLength = 0;
+                int maxLength = Math.min(MAX_MATCH, data.length - pos);
 
-                // Search backwards through the sliding window for the best match.
-                // searchStart ensures we don't look further back than WINDOW_SIZE.
-                int searchStart = Math.max(0, pos - WINDOW_SIZE);
-                for (int i = searchStart; i < pos; i++) {
-                    // Try to extend the match starting at position i
-                    int length = 0;
-                    while (length < LOOKAHEAD_SIZE         // don't exceed max match length
-                            && pos + length < data.length  // don't read past end of input
-                            && data[i + length] == data[pos + length]) {  // bytes match
-                        length++;
-                    }
-                    // Keep track of the longest match found
-                    if (length > bestLength) {
-                        bestLength = length;
-                        bestOffset = pos - i;  // how far back the match starts
+                if (maxLength >= MIN_MATCH) {
+                    int candidate = head[hash(data, pos)];
+                    while (candidate >= 0 && pos - candidate <= MAX_OFFSET) {
+                        int length = 0;
+                        while (length < maxLength && data[candidate + length] == data[pos + length]) {
+                            length++;
+                        }
+                        if (length > bestLength) {
+                            bestLength = length;
+                            bestOffset = pos - candidate;
+                            if (length == maxLength) break; // cannot do better
+                        }
+                        candidate = prev[candidate % WINDOW_SIZE];
                     }
                 }
 
-                // Only use a back-reference if the match is >= 3 bytes.
                 // A match token costs 17 bits; 3 literal bytes cost 27 bits.
                 // So matches of 3+ bytes always save space.
-                if (bestLength >= 3) {
-                    // token format: [flag=1, offset, length]
-                    tokens.add(new int[]{1, bestOffset, bestLength});
-                    pos += bestLength;
-                } else {
-                    // No good match found — emit the byte as a literal
-                    // token format: [flag=0, byteValue, unused]
-                    tokens.add(new int[]{0, Byte.toUnsignedInt(data[pos]), 0});
-                    pos++;
-                }
-            }
-
-            // --- BIT-PACKING: write tokens to output at the bit level ---
-            // Using individual bits lets us pack tokens more tightly than whole bytes.
-            BitOutputStream bitOut = new BitOutputStream(dos);
-            for (int[] token : tokens) {
-                if (token[0] == 1) {
-                    // Match token: 1 flag bit + 12 offset bits + 4 length bits = 17 bits
+                int step;
+                if (bestLength >= MIN_MATCH) {
                     bitOut.writeBit(1);
-                    bitOut.writeBits(token[1], 12);       // offset (0-4095)
-                    bitOut.writeBits(token[2] - 3, 4);    // length minus 3 (0-15 → 3-18)
+                    bitOut.writeBits(bestOffset, 12);
+                    bitOut.writeBits(bestLength - MIN_MATCH, 4);
+                    step = bestLength;
                 } else {
-                    // Literal token: 0 flag bit + 8 value bits = 9 bits
                     bitOut.writeBit(0);
-                    bitOut.writeBits(token[1], 8);         // raw byte value
+                    bitOut.writeBits(Byte.toUnsignedInt(data[pos]), 8);
+                    step = 1;
+                }
+
+                // Register every position we pass over so later data can match it.
+                for (int end = pos + step; pos < end; pos++) {
+                    if (pos + MIN_MATCH <= data.length) {
+                        int h = hash(data, pos);
+                        prev[pos % WINDOW_SIZE] = head[h];
+                        head[h] = pos;
+                    }
                 }
             }
             bitOut.flush(); // write any remaining bits in the buffer
@@ -122,6 +126,14 @@ public class LZ77Compression implements CompressionAlgorithm {
         } catch (IOException e) {
             throw new RuntimeException("LZ77 compression failed", e);
         }
+    }
+
+    // Multiplicative hash of the 3 bytes starting at position p.
+    private static int hash(byte[] d, int p) {
+        int key = (Byte.toUnsignedInt(d[p]) << 16)
+                | (Byte.toUnsignedInt(d[p + 1]) << 8)
+                | Byte.toUnsignedInt(d[p + 2]);
+        return (key * 0x9E3779B1) >>> (32 - HASH_BITS);
     }
 
     /**

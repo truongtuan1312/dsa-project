@@ -9,6 +9,9 @@ import javax.swing.table.*;
 import java.awt.*;
 import java.awt.event.*;
 import java.io.*;
+import java.lang.management.ManagementFactory;
+import java.lang.management.MemoryPoolMXBean;
+import java.lang.management.MemoryType;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.List;
@@ -301,18 +304,17 @@ public class MainApp extends JFrame {
         File finalOut = outFile;
         new Thread(() -> {
             try {
-                long memBefore = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
+                resetPeakHeap();
                 ArchiveFormat.ArchiveResult result = ArchiveFormat.createArchive(
                         new ArrayList<>(inputFiles), finalOut, method);
-                long memAfter = Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory();
-                long memUsed = Math.max(0, memAfter - memBefore);
+                long memUsed = peakHeap();
 
                 SwingUtilities.invokeLater(() -> {
                     populateArchiveTable(result.entries);
                     lastArchiveFile = finalOut;
                     updateRatioBars(result.entries);
                     updateStats(result, memUsed);
-                    log(String.format("Archive created: %s | %d files | %s -> %s | %s | Time: %s | Memory: ~%s",
+                    log(String.format("Archive created: %s | %d files | %s -> %s | %s | Time: %s | Peak heap: %s",
                             finalOut.getName(), result.entries.size(),
                             FormatUtils.formatBytes(result.totalOriginalSize),
                             FormatUtils.formatBytes(result.archiveSize),
@@ -418,7 +420,10 @@ public class MainApp extends JFrame {
                             result.files.size(), FormatUtils.formatNanos(result.elapsedNanos)));
                 });
             } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> log("ERROR: " + ex.getMessage()));
+                SwingUtilities.invokeLater(() -> {
+                    log("ERROR: " + ex.getMessage());
+                    showWarning(ex.getMessage());
+                });
             }
         }).start();
     }
@@ -445,7 +450,10 @@ public class MainApp extends JFrame {
                             fileName, FormatUtils.formatNanos(result.elapsedNanos)));
                 });
             } catch (Exception ex) {
-                SwingUtilities.invokeLater(() -> log("ERROR: " + ex.getMessage()));
+                SwingUtilities.invokeLater(() -> {
+                    log("ERROR: " + ex.getMessage());
+                    showWarning(ex.getMessage());
+                });
             }
         }).start();
     }
@@ -501,7 +509,7 @@ public class MainApp extends JFrame {
         overallRatioLabel.setText("Overall: " + FormatUtils.formatRatio(ratio));
 
         statsLabel.setText(String.format(
-                "<html>Files: %d<br>Original: %s<br>Archive: %s<br>Time: %s<br>Peak Memory: ~%s</html>",
+                "<html>Files: %d<br>Original: %s<br>Archive: %s<br>Time: %s<br>Peak heap: %s</html>",
                 result.entries.size(),
                 FormatUtils.formatBytes(result.totalOriginalSize),
                 FormatUtils.formatBytes(result.archiveSize),
@@ -555,6 +563,19 @@ public class MainApp extends JFrame {
             logArea.append("[" + timestamp + "] " + message + "\n");
             logArea.setCaretPosition(logArea.getDocument().getLength());
         });
+    }
+
+    // Peak heap usage as recorded by the JVM's memory pools since the last reset.
+    private static void resetPeakHeap() {
+        System.gc();
+        ManagementFactory.getMemoryPoolMXBeans().forEach(MemoryPoolMXBean::resetPeakUsage);
+    }
+
+    private static long peakHeap() {
+        return ManagementFactory.getMemoryPoolMXBeans().stream()
+                .filter(p -> p.getType() == MemoryType.HEAP)
+                .mapToLong(p -> p.getPeakUsage().getUsed())
+                .sum();
     }
 
     private void showWarning(String message) {

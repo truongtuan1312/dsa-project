@@ -1,0 +1,7 @@
+Data compression reduces the number of bits needed to store information. Lossless methods allow the original data to be rebuilt exactly, which matters for text, source code and documents. Every compression method exploits some kind of redundancy.
+
+Run length encoding replaces long runs of the same symbol with a count and the symbol. Huffman coding gives short codes to frequent symbols and long codes to rare ones. Dictionary methods such as LZ77 replace repeated phrases with a pointer to an earlier copy.
+
+In practice, formats combine several ideas. The DEFLATE algorithm used by ZIP, gzip and PNG first applies LZ77 to remove repeated phrases and then applies Huffman coding to the result.
+
+The best choice depends on the data. Images with flat colours favour run length encoding, plain text favours Huffman coding, and files with repeated phrases favour LZ77.
